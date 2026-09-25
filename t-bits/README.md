@@ -1,7 +1,7 @@
 
 # t-bits
 
-A high-performance bit spectrum tester for analyzing the distribution of n-bit words in binary data streams. Designed to evaluate the quality of random number generators and detect biases in binary data.
+A high-performance occupancy problem based tester for analyzing the distribution of n-bit words in binary data streams. Designed to evaluate the quality of random number generators and detect biases in binary data.
 
 **Default mode**: 24-bit space, stage 0 only — a quick sanity check that completes in seconds to minutes and provides a strong statistical profile of any generator.
 
