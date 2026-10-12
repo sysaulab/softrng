@@ -1,0 +1,30 @@
+1790363416 - ### STARTING ###
+1790363430 - ### STARTING ###
+1790363430 - cmdlabel(c,c usage: python3 asciish.py yourfile.aii)
+1790363430 - cmdwait()
+1790363433 - END OF PROGRAM
+1790363475 - ### STARTING ###
+1790363487 - ### STARTING ###
+1790363487 - cmdlabel(0,-1 asciiSHOW by SYSAU LAB)
+1790363487 - cmdlabel(-1,-1 lab.sysau.com)
+1790363487 - cmdlabel(c,c Introduction to asciiSHOW)
+1790363487 - cmdslide(Welcome to the asciiSHOW tutorial)
+1790363488 - cmdslide(A FEW FACTS)
+1790363489 - cmdslide(FILE FORMAT)
+1790363489 - cmdslide()
+1790363489 - cmdslide(SETTINGS)
+1790363489 - cmdslide()
+1790363490 - cmdslide(SETTINGS: hscroll-fps)
+1790363490 - cmdslide(SETTINGS: box-x AND box-y)
+1790363490 - cmdslide(SETTINGS: box-x AND box-y, EXAMPLES)
+1790363490 - cmdslide()
+1790363490 - cmdslide()
+1790363491 - cmdslide()
+1790363491 - cmdslide(SETTINGS: box-width AND box-height)
+1790363491 - cmdslide(SETTINGS: box-width AND box-height, EXAMPLES)
+1790363491 - cmdslide(SETTINGS: box-width AND box-height, EXAMPLES)
+1790363491 - cmdslide(SETTINGS: box-width AND box-height, EXAMPLES)
+1790363492 - cmdslide(SETTINGS: box-width AND box-height, EXAMPLES)
+1790363492 - cmdwait()
+1790363493 - cmdlabel(c,1 Press ESC to quit)
+1790363494 - END OF PROGRAM

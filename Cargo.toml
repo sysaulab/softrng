@@ -25,6 +25,7 @@ members = [
     "s-speedy64",
     "s-zeros",
     "softrng",
+    "sp80090b",
     "t-bits",
     "t-hole",
     "t-min-entropy",
