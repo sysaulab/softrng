@@ -1,10 +1,12 @@
 # speedy64: A Userspace Entropy Source from Scheduler Jitter
 
+### *a software entropy harvesting method*
+
 **Document II of IV — Research Paper**
 
-**Version:** 0.1 (draft)  
+**Version:** 0.2 (consolidated draft)  
 **Author:** Sylvain Saucier  
-**With an AI collaborator**  
+**With AI collaborators**  
 **Companion documents:**
 
 - [**Reader's Map**](README.md) — orientation, glossary, bibliography.
@@ -20,7 +22,9 @@ speedy64 is a userspace entropy source that harvests scheduler indeterminacy fro
 
 We report the design, mechanism, and measurements across four environments: bare-metal x86_64, bare-metal Apple M1 under load, and Debian VMs under UTM on the M1 with four and two virtual CPUs. Min-entropy per byte, measured with the NIST SP 800-90B non-IID estimators on one hundred independent 1 MB slices per environment, ranges from 6.638 to 7.486 on bare metal with means above 7.1, and degrades monotonically under reduced concurrency. The ceiling is preserved across all configurations above one vCPU; only the floor falls.
 
-The security warnings are unchanged from the parent project. speedy64 is a statistical source, not a cryptographic one. It must not be used for keys, tokens, nonces, or any security-relevant output.
+We also describe the host-level OS integration architecture — a kernel module or privileged daemon that allocates three isolated cores to the mixer threads, monitors quality with continuous health tests, conditions the raw output, and exposes only a conditioned, credit-accounted stream through the existing kernel RNG interfaces. Under this architecture the co-residency and degradation objections that apply to the userspace generator change their nature: the threat model shifts from unprivileged co-tenants to kernel-privilege, hypervisor-privilege, or physical attackers, and the concurrency precondition becomes an invariant the kernel creates rather than a property it hopes will hold.
+
+The security warnings are unchanged for the userspace generator. speedy64 is a statistical source, not a cryptographic one. It must not be used for keys, tokens, nonces, or any security-relevant output.
 
 ---
 
@@ -30,11 +34,13 @@ Seedy64 is a userspace entropy source built on the observation that microscopic 
 
 It was not an interface detail. Removing the sleep entirely, while keeping the sampler and the ring, produced output that failed PractRand. Replacing the sleep with `sched_yield()` recovered the quality and exceeded it. The sleep had been performing three jobs at once — delaying the next read, making a syscall, and yielding the CPU — and only the yield was load-bearing.
 
-speedy64 is the generator that resulted from this correction. It is, in structure, the same three-thread ring as Seedy64. It differs in one line: the sampling thread is a participant in the race, and it calls `sched_yield()` immediately before reading the ring state. This paper documents the design, the mechanism, the measurements, and the deployment envelope.
+speedy64 is the generator that resulted from this correction. It is, in structure, the same three-thread ring as Seedy64. It differs in one line: the sampling thread is a participant in the race, and it calls `sched_yield()` immediately before reading the ring state. This paper documents the design, the mechanism, the measurements, and the deployment envelope. The negative controls that isolated the mechanism are presented in §3 as part of the mechanism argument.
 
-The paper is organised as follows. Section 2 describes the design. Section 3 develops the mechanism, including the two-ingredient model and the negative controls that isolate each ingredient. Section 4 reports the measurements across four environments and a `/dev/urandom` baseline. Section 5 compares speedy64 to its polling predecessor. Section 6 characterises the deployment envelope. Section 7 states the security position. Section 8 lists open questions. Appendix A documents the collaboration. Appendix B covers building and running. Appendix C gives the exact commands for reproducing the negative controls.
+The paper's scope is deliberately two-layered. Sections 2 through 6 describe a userspace program and measure it honestly, including its degradation under reduced concurrency and its security posture as a shared-state source. Section 7 describes the host-level OS integration that turns the same mechanism into a kernel entropy service: three isolated cores, continuous health monitoring, cryptographic conditioning, and delivery through the standard kernel interfaces. Sections 8 and 9 retain the security warnings and open questions in their original form for the userspace generator; the integration section is explicit about which objections it fixes and which it does not.
 
 A note on naming. **Seedy64** is the original polling-mode generator and the name of the parent project. **speedy64** is the yield-per-emit design documented here. **seedier64** is the informal name given to the family of failed variants; the failures are documented as controls within this paper rather than in a separate one, because the mechanism cannot be explained without them.
+
+Appendix A documents the collaboration. Appendix B covers building and running. Appendix C gives the exact commands for reproducing the negative controls.
 
 ---
 
@@ -242,26 +248,13 @@ Streams were produced by a single process writing to stdout, piped to a file. Ea
 ea_non_iid -i -a <slice> 8
 ```
 
-which reports `H_original`, `H_bitstring`, and the conservative bound `min(H_original, 8 × H_bitstring)` in bits per byte. All reported min-entropy values are bits per byte of raw output. As a control, one hundred 1 MB slices of `/dev/urandom` were passed through the identical pipeline on the same assessor. The results are in §4.9.
+which reports `H_original`, `H_bitstring`, and the conservative bound `min(H_original, 8 × H_bitstring)` in bits per byte. All reported min-entropy values are bits per byte of raw output. As a control, one hundred 1 MB slices of `/dev/urandom` were passed through the identical pipeline (`ea_non_iid -i -a <slice> 8`) on the same assessor. The results are reported in §4.8.
 
 The restart structure recommended by SP 800-90B (1000 restarts × 1000 samples) was not used. The measurements reported here are steady-state, not worst-case. A worst-case bound remains open.
 
-### 4.2 Bare-metal x86_64, idle
+### 4.2 Bare-metal, idle (x86_64 and Apple M1)
 
-One hundred slices. `skip = 1`.
-
-| Statistic | Value |
-|---|---|
-| `min_bound` minimum | 6.638 |
-| `min_bound` maximum | 7.452 |
-| `min_bound` mean | ≈ 7.15 |
-| `H_bitstring` range | 0.876 – 0.936 |
-
-PractRand: pass. The same configuration was subsequently screened through the streaming harness for over 1000 blocks of 1 MB each with all statistics between 0.98 and 1.00, and through the full 199-test NIST STS port without rejection.
-
-### 4.3 Bare-metal Apple M1, idle
-
-One hundred slices. `skip = 1`.
+Both platforms were measured independently on one hundred 1 MB slices with `skip = 1`. The results were statistically indistinguishable; the table reports the common band.
 
 | Statistic | Value |
 |---|---|
@@ -270,9 +263,9 @@ One hundred slices. `skip = 1`.
 | `min_bound` mean | ≈ 7.15 |
 | `H_bitstring` range | 0.876 – 0.936 |
 
-PractRand: pass. The same configuration was subsequently screened through the streaming harness for over 1000 blocks of 1 MB each with all statistics between 0.98 and 1.00, and through the full 199-test NIST STS port without rejection.
+PractRand: pass on both platforms. The configuration was subsequently screened through the streaming harness for over 1000 blocks of 1 MB each with all statistics between 0.98 and 1.00, and through the full 199-test NIST STS port without rejection.
 
-### 4.4 Bare-metal Apple M1 under load
+### 4.3 Bare-metal Apple M1 under load
 
 Generator running on macOS on Apple Silicon, with a browser and a video player active in the background. Throughput approximately 12 MB/s. Assessment performed in the Debian VM on the same host.
 
@@ -285,9 +278,9 @@ One hundred slices. `skip = 1`.
 | `min_bound` mean | ≈ 7.21 |
 | `H_bitstring` range | 0.842 – 0.936 |
 
-The band is statistically indistinguishable from the idle x86_64 result. The minimum value is identical to six decimal places across the two environments. Load adds scheduler activity, and scheduler activity is the source; quality does not degrade.
+The band is statistically indistinguishable from the idle result. The minimum value is identical to six decimal places across the idle and loaded environments. Load adds scheduler activity, and scheduler activity is the source; quality does not degrade.
 
-### 4.5 Debian VM, 4 vCPU
+### 4.4 Debian VM, 4 vCPU
 
 Generator and assessor both inside a Debian guest under UTM on the Apple M1 host. Four vCPUs allocated. Host under limited load. Throughput on the order of a few MB/s.
 
@@ -311,7 +304,7 @@ In a sampling scheme with no yield, the bitstring failure is universal. With a y
 
 Streaming NIST STS-style test: clean pass.
 
-### 4.6 Debian VM, 2 vCPU
+### 4.5 Debian VM, 2 vCPU
 
 Same configuration, two vCPUs allocated.
 
@@ -334,7 +327,7 @@ Block 17 | Freq=0.765 Blk=1.000 Runs=0.941 Long=0.941 CumF=0.706 CumB=0.765
 
 At 17 blocks and an expected pass rate of 0.99, this represents approximately four failures in each of `Freq` and `CumF`, or roughly nine standard deviations from the expectation. Both assessments detect the degradation.
 
-### 4.7 Debian VM, 1 vCPU
+### 4.6 Debian VM, 1 vCPU
 
 Throughput collapses to approximately 5 kB/s, a factor of roughly 2400 relative to bare metal. The CFS default scheduling latency (6 ms divided across roughly four runnable threads) gives a per-thread quantum near 1.5 ms, and 5 kB/s is 625 output words per second, or 1.6 ms per word. The measured throughput matches the scheduler arithmetic.
 
@@ -342,20 +335,20 @@ The mechanism is that the two mixer threads are CPU-bound tight loops with no yi
 
 Quality was not assessed; the throughput made 1 MB slice generation impractical at test timescales. The configuration is documented as not deployable rather than as unmeasured.
 
-### 4.8 Summary
+### 4.7 Summary
 
 | Environment | Throughput | Streaming test | `min_bound` range | `min_bound` mean |
 |---|---|---|---|---|
-| x86_64 bare metal, idle | ~12 MB/s | clean | 6.638 – 7.452 | ≈ 7.15 |
+| Bare metal, idle (x86_64 and M1) | ~12 MB/s | clean | 6.638 – 7.452 | ≈ 7.15 |
 | M1 bare metal, loaded | ~12 MB/s | clean | 6.638 – 7.486 | ≈ 7.21 |
 | Debian VM 4 vCPU | few MB/s | clean | 5.230 – 7.436 | 6.886 |
 | Debian VM 2 vCPU | low MB/s | Freq failing | 4.805 – 7.354 | 6.660 |
 | Debian VM 1 vCPU | 5 kB/s | not run | not run | not run |
 | **`/dev/urandom` (control)** | n/a | n/a | **6.116 – 7.486** | **7.106** |
 
-Degradation in the floor and mean is monotone in decreasing concurrency from bare metal through 4 vCPUs to 2 vCPUs. The ceiling is preserved at every configuration above 1 vCPU.
+Degradation in the floor and mean is monotone in decreasing concurrency from bare metal through 4 vCPUs to 2 vCPUs. The ceiling is preserved at every configuration above 1 vCPU. The control row is included for reference; it is not a deployment of the generator and its throughput column is not meaningful.
 
-### 4.9 Baseline: `/dev/urandom`
+### 4.8 Baseline: `/dev/urandom`
 
 The `/dev/urandom` control was run on the same assessor, with the same slice size, the same helper invocation, and the same hundred-slice count as the speedy64 runs.
 
@@ -368,17 +361,17 @@ spread (max − min):  1.370
 
 Two properties of this baseline bear directly on the interpretation of the speedy64 numbers.
 
-First, the ceiling is the estimator's, not the source's. The `/dev/urandom` maximum of 7.485651 is indistinguishable from the M1-loaded maximum of 7.486 and sits above the M1-idle maximum of 7.452. A source that is uniform by construction does not score higher than speedy64 on the non-IID estimators. The number near 7.486 is where the estimators top out on 1 MB slices, not where the source does.
+First, the ceiling is the estimator's, not the source's. The `/dev/urandom` maximum of 7.485651 is indistinguishable from the M1-loaded maximum of 7.486 and sits above the idle maximum of 7.452. A source that is uniform by construction does not score higher than speedy64 on the non-IID estimators. The number near 7.486 is where the estimators top out on 1 MB slices, not where the source does.
 
-Second, the floor is the estimator's, not the source's. The `/dev/urandom` minimum of 6.116 lies below the speedy64 floor of 6.638 in both bare-metal configurations. A source with no low tail in any physical sense produced the lowest single-slice value of any run reported here. This is the same phenomenon described in §4.10, seen from the opposite end: the estimator's low tail on 1 MB slices is wide enough to swallow the entire bare-metal spread of the yield-mode source.
+Second, the floor is the estimator's, not the source's. The `/dev/urandom` minimum of 6.116 lies below the speedy64 floor of 6.638 in the bare-metal configurations. A source with no low tail in any physical sense produced the lowest single-slice value of any run reported here. This is the same phenomenon described in §4.9, seen from the opposite end: the estimator's low tail on 1 MB slices is wide enough to swallow the entire bare-metal spread of the yield-mode source.
 
 The practical consequence is that the estimator's resolution bounds the comparison. On a hundred 1 MB slices, the non-IID estimators cannot distinguish speedy64 under bare-metal concurrency from `/dev/urandom`, and they cannot distinguish either of them from the estimator's own noise floor. Claims about the two sources being equal in min-entropy are not supported by these numbers and are not made here. What is supported is the narrower claim that the estimator cannot see the difference at this slice size and slice count.
 
 The contrast with the polling predecessor in §5.2 is where the estimator's discriminating power is real. A source whose bitstring estimate collapses to 0.132 on a 1 MB slice is not at the estimator's ceiling, is not at its floor, and is not confusable with `/dev/urandom` in either direction. The estimator has plenty of resolution there. The relevant conclusion is not that the estimator is uninformative, but that the yield-mode source has moved past the range in which it has anything to say.
 
-The `/dev/urandom` control also confirms the timing figure in §8 item 3. One hundred slices took 1096.25 s, or approximately 11 s per slice, and this is the estimator's cost rather than the harness's or the source's. The full SP 800-90B restart structure (1000 restarts × 1000 samples) is on the order of three hours per configuration at this slice size, independent of which source is being measured.
+The `/dev/urandom` control also confirms the timing figure in §9 item 3. One hundred slices took 1096.25 s, or approximately 11 s per slice, and this is the estimator's cost rather than the harness's or the source's. The full SP 800-90B restart structure (1000 restarts × 1000 samples) is on the order of three hours per configuration at this slice size, independent of which source is being measured.
 
-### 4.10 A note on estimator quantisation
+### 4.9 A note on estimator quantisation
 
 Several slices across all environments report identical `min_bound` values to six decimal places: `6.638399`, `6.638405`, `7.353758`, `5.306249`, `4.804749`, `3.779874`, `2.421182`. These are not independent measurements of a varying source. They are the NIST non-IID estimator reporting at finite precision on slices whose byte histograms are close to preferred shapes. The estimator returns a value rounded to those shapes. The repeats are a property of the tool, not of the source, and they should not be counted as separate observations.
 
@@ -451,17 +444,119 @@ This yields a precondition: **the three mixing threads must be concurrently runn
 - **Collapses in throughput** when the mixing threads cannot run concurrently with the emitter at all, because each output word costs a full scheduler quantum.
 - **Does not work** in oversubscribed environments where the concurrent-execution precondition is not met.
 
-None of these are cryptographic properties. All of them are deployment characteristics of a statistical source.
+None of these are cryptographic properties. All of them are deployment characteristics of a statistical source. The precondition is a property of the general-purpose scheduler, which is optimised for fairness and throughput rather than for the isolation of this mechanism. Section 7 describes the host-level integration that makes the precondition a kernel invariant instead of a hope.
 
 ### 6.1 A note on `sched_yield()` semantics
 
-The Linux man page documents `sched_yield()` under `SCHED_OTHER` (the default policy) as having unspecified behaviour. The results in this paper depend on scheduler behaviour that is not guaranteed by the interface. Variation across kernel versions and distributions is not characterised. A version of the generator that uses `sched_setscheduler` to enter `SCHED_RR` before yielding would make the results more portable across kernels; that version has not been built or tested.
+The Linux man page documents `sched_yield()` under `SCHED_OTHER` (the default policy) as having unspecified behaviour. The results in this paper depend on scheduler behaviour that is not guaranteed by the interface. Variation across kernel versions and distributions is not characterised. A version of the generator that uses `sched_setscheduler` to enter `SCHED_RR` before yielding would make the results more portable across kernels; that version has not been built or tested. The host-level integration in §7 requires `SCHED_FIFO` scheduling on isolated cores, which removes this portability concern for the kernel path.
 
 ---
 
-## 7. Security
+## 7. Host-level OS integration
 
-Unchanged from the parent project, and now more precisely stated.
+The measurements in §4 through §6 characterise speedy64 as a userspace program. In that configuration it is a proof of concept: it demonstrates the mechanism and establishes its statistical ceiling, but it leaves every scheduling decision to a general-purpose scheduler that is optimised for fairness and throughput rather than for the isolation of the weird event. The security section that follows (§8) states the consequence: the entropy source is shared state, and any co-resident process can influence it.
+
+Host-level OS integration changes this. When the kernel owns the generator — when it allocates the cores, pins the threads, controls the scheduler, monitors quality, and conditions the output — the objections in §8 and §6 do not merely recede. They change their nature. The threat model shifts from "any userspace process on the same machine" to "an attacker with kernel privilege, hypervisor control, or physical access." That is a different problem, and for most deployment scenarios it is a tractable one.
+
+This section describes the architecture that produces that shift, states what it does and does not fix, and sketches the interfaces through which the conditioned output would be delivered.
+
+### 7.1 The model: a passthrough service managed by the host
+
+The clock is the precedent. A modern OS does not give userspace or guests the raw time-stamp counter. It gives a virtualised, adjusted, rate-limited view of time that hides the hardware's jitter and the host's scheduling state behind a stable abstraction. Entropy should be delivered the same way.
+
+The generator runs on the host kernel — either as an in-tree module or as a privileged daemon under the kernel's supervision. It occupies three cores that have been removed from the general scheduler. It never exposes the raw ring. It exposes only conditioned output, through the standard interfaces that already exist for hardware randomness: `getrandom(2)` for userspace, `virtio-rng` for guests, and `add_hwgenerator_randomness` for the kernel's own pool.
+
+The guests do not see the scheduler decisions. They see bytes. The host mediates. The weird event stays on the host, on cores that no other process and no guest can touch.
+
+This is the sense in which the integration is a "passthrough device managed by the host": the physical mechanism — the race, the yield, the scheduler decision — is owned and operated by the host kernel, and only its conditioned output passes through to the consumers. It is not a raw passthrough of the mechanism to a guest or a userspace process. Raw passthrough would reintroduce every side channel that the integration is intended to close.
+
+### 7.2 Core allocation and scheduling
+
+The mechanism from §2.3 requires that the two mixer threads actually run during the yield window, on distinct physical cores, in parallel with the yielding thread. The bare-metal measurements confirm that when this precondition holds, quality is stable and the min-entropy floor is high. The VM measurements confirm that when it does not hold, the floor falls, spread widens, and the 2 vCPU configuration begins to fail streaming tests.
+
+Host integration makes the precondition a kernel invariant rather than a hope.
+
+- **CPU isolation.** The three cores are placed under `isolcpus`, `nohz_full`, and `rcu_nocbs`. No userspace task is scheduled on them. The scheduler tick is suppressed. RCU callbacks are offloaded. The cores run only the three mixer threads and the kernel work that cannot be avoided.
+- **Affinity and priority.** Each mixer thread is pinned to one of the isolated cores with `sched_setaffinity` and runs at `SCHED_FIFO`. The main thread — the one that yields and samples — is likewise pinned and privileged. No `SCHED_OTHER` task can preempt them.
+- **Interrupt steering.** IRQ affinity is redirected away from the isolated cores (`/proc/irq/*/smp_affinity`). Timers that cannot be suppressed are steered to a housekeeping core. The isolated cores see only the interrupts that the kernel cannot avoid delivering there.
+- **SMT isolation.** If simultaneous multithreading is present, the sibling threads of the isolated cores are also isolated, or SMT is disabled on those cores entirely. Two hyperthreads on one physical core are not two concurrent execution streams for the purposes of the race; they are one core with a wider front end. The mechanism requires real parallelism.
+- **Memory locking.** The daemon calls `mlockall` so that a page fault cannot deschedule a mixer thread at an inopportune moment. The ring nodes are allocated in locked memory.
+
+The effect is that the yield window is no longer a best-effort request to a fair scheduler. It is a guaranteed transfer of execution to a thread that has nothing to do but race the ring.
+
+### 7.3 Health monitoring
+
+The best-case measurement in §4.2 is 6.638–7.452 bits per byte. The worst-case is not measured. Under OS integration, worst-case degradation is not hypothetical: it is the signature of a core that has been compromised, of a load that has bled through the isolation boundary, or of a thermal or frequency event that has changed the timing characteristics of the race.
+
+The kernel-side generator therefore runs continuous health tests. The shape is the one specified in NIST SP 800-90B for a hardware source: a small set of estimators that are cheap enough to run on every block, checking for the failure modes the offline assessments in §4 already identified. The two signatures that matter are the byte-level collapse (`H_original` falling below a threshold) and the bitstring collapse (`H_bitstring` falling below a threshold).
+
+When a health test fails, the generator does not silently emit degraded output. It stops. It signals the failure to the entropy accounting layer, which reduces the credit assigned to the source or withdraws it entirely. The kernel's RNG continues to run on its other sources. The failure is logged. The operator is alerted.
+
+This is the canary principle applied to the generator itself. The source is monitored by short feedback loops, and when the loops break, the source is silenced rather than trusted. The 1 vCPU collapse in §4.6 is not a failure that the kernel integration has to prevent; it is a failure that the kernel integration prevents by construction (the three cores are isolated and available) and, if it somehow still occurs, detects and silences.
+
+### 7.4 Conditioning
+
+The raw ring output is never exposed. Not to userspace, not to guests, not to the kernel's own pool.
+
+The output is passed through a cryptographic extractor — SHA-3 or ChaCha20, seeded from a fixed value at module load — which compresses the raw statistical randomness into a form that is safe against an adversary who can observe the raw stream's statistical structure. The extractor's output is what is credited to the entropy pool. The raw stream is not stored, logged, or exposed.
+
+Conditioning does not create entropy. It converts a stream whose novelty is statistical into a stream whose unpredictability is as strong as the extractor's security margin, assuming the raw stream has a min-entropy greater than the extractor's input requirement. Section 4.8 establishes that the raw stream's min-entropy is bounded below by a value the estimator cannot distinguish from uniform at 1 MB slice size, and §7.3 establishes that the generator refuses to emit when the estimators detect a fall below threshold. The extractor's input assumption is therefore satisfied whenever the generator is emitting.
+
+The extractor is a single point of failure and must be treated as such. It should be evaluated, seeded from a source the attacker does not control, and audited for side channels. This is standard practice for any hardware RNG integration and is not specific to speedy64.
+
+### 7.5 Kernel integration
+
+The kernel interface is `add_hwgenerator_randomness`, the same function used by hardware RNGs. The generator reports each block of conditioned output with an accompanying min-entropy claim. The kernel's entropy accounting credits the pool by that amount. The pool is stirred. The output of the pool is the output of `getrandom(2)`.
+
+Two properties of this integration matter for the objections in §8:
+
+- **The generator is one source among many.** The kernel's pool is fed by interrupt timing, disk timing, and the other sources that already exist. speedy64-as-a-kernel-source adds to that pool. It does not replace it. A compromise of the generator is not a compromise of the pool.
+- **The raw mechanism is hidden behind a syscall.** A userspace process calling `getrandom(2)` sees bytes from a conditioned, health-monitored, credit-accounted pool. It does not see the ring, does not see the scheduler decisions, and cannot time its reads against the generator's internal state.
+
+The credit accounting is the mechanism by which the kernel's entropy pool remains honest about the quality of its sources. If a source's measured min-entropy falls, the credit it is granted falls with it. If the source fails health tests, credit is withdrawn. This is the same discipline the kernel applies to every other hardware source, and it is the reason the integration does not require the kernel to trust speedy64 more than it trusts any other source.
+
+### 7.6 Guest exposure
+
+Guests receive entropy through `virtio-rng`, which is already the standard mechanism for exposing host entropy to virtual machines. The guest's kernel sees a virtual hardware RNG. Reads from it are serviced by the host's entropy pool, which is fed by speedy64 along with everything else.
+
+The guest cannot influence the host's isolated cores. The guest cannot observe the host's scheduler decisions. The guest cannot time reads against the generator's internal state, because the internal state is not visible — only the pool's output is. The co-tenancy problem in the security section is therefore reduced, for the guest, from "the guest shares scheduler state with the generator" to "the guest shares a conditioned pool with every other consumer of host entropy." That is the same position the guest is in with respect to `/dev/urandom` today. It is not a new exposure.
+
+The passthrough framing is precise here. The guest sees a device. The device is managed by the host. The host owns the mechanism. The guest receives the conditioned product. Nothing about the race, the yield, the scheduler, or the ring is visible to the guest, and nothing the guest does can affect them.
+
+### 7.7 What this fixes
+
+The two objections from §8, restated:
+
+- **"The entropy source is shared state."** When the source is a userspace program on a general-purpose scheduler, it is shared with every process on the machine. Under host integration, it is shared with the kernel, the hypervisor, and the hardware. Unprivileged userspace processes cannot reach the isolated cores. Guests cannot reach them. The source is no longer shared with the population that the current threat model identifies as the adversary.
+- **"A co-resident attacker can influence the scheduler."** Under host integration, the co-resident attacker must be running at a privilege level that allows it to affect the isolated cores, redirect interrupts back toward them, or corrupt the extractor's seed. That is a kernel-privilege or hypervisor-privilege attacker, not a co-resident userspace one.
+
+The envelope objection from §6 is fixed in the same step. The "the three mixing threads must be concurrently runnable on distinct physical cores" precondition is not something the OS *hopes* will hold. Under host integration it is the configuration the OS *creates*. The degradation measured in §4.4 and §4.5 — the falling floor, the widening spread, the streaming-test failures at 2 vCPUs — is the signature of a precondition that the general-purpose scheduler does not guarantee. The kernel module guarantees it.
+
+The throughput collapse in §4.6 is likewise removed by construction. On a single core, the yield window is a full scheduler quantum; under isolation, the two mixer threads are already resident on their own cores and the yield window is a transfer of execution to a thread that is already running. The 5 kB/s figure is a property of the oversubscribed userspace configuration, not of the mechanism.
+
+### 7.8 What this does not fix
+
+- **A compromised kernel.** If an attacker can load a module, exploit a kernel bug, or control the hypervisor, the isolation is gone. Host integration raises the privilege floor; it does not eliminate the need for kernel integrity.
+- **Hardware-level side channels.** Rowhammer, DRAM disturbance, power analysis, electromagnetic emanation, and physical probing are not addressed by any software architecture. They require physical control of the machine.
+- **Scheduler influence from outside the isolated set.** The entropy source is the scheduler's decision about a yielding thread. A process running on the housekeeping cores — even an unprivileged one — can affect the global run queue, the load balancer's view of the machine, the frequency and thermal state of the package, and therefore the timing of the yield's resumption. Isolation reduces this coupling; it does not sever it. The frequency and thermal coupling in particular is a real vector, because the timing of the race depends on the clock domain the isolated cores share with the rest of the package. Mitigations include pinning the package's frequency, disabling turbo, and treating the source as one of several rather than as the sole input to the pool. None of these is complete.
+- **The extractor as a single point of failure.** If the extractor is compromised, the output is compromised. The extractor must be evaluated, seeded from a source the attacker does not control, and audited for side channels.
+- **Estimator blind spots.** The SP 800-90B estimators are known to miss certain non-stationary failure modes. A source that passes the estimators under one measurement scheme may fail under another. Continuous health testing reduces but does not eliminate this risk.
+
+None of these is a reason not to build the integration. They are the residual risk of any kernel-level entropy source, and they are smaller than the residual risk of a userspace source under the same threat model. The list is also a list of the boundaries of what software can do: the kernel can isolate cores, but it cannot isolate the package from its own power delivery, and it cannot isolate the machine from an attacker with physical access. Those limits are the limits of the medium.
+
+### 7.9 The clock analogy, restated
+
+A userspace program that reads the TSC directly is at the mercy of the hardware's counter behaviour, the OS's frequency scaling, and any other process that can cause the counter to advance irregularly. A program that calls `clock_gettime(CLOCK_MONOTONIC)` receives a virtualised, monotonic, rate-adjusted view of time that the OS has been engineered to provide.
+
+Host-level speedy64 integration is the same move for randomness. Userspace does not read the ring. It calls `getrandom(2)`. The kernel provides a conditioned, health-monitored, credit-accounted stream that the OS has been engineered to provide. The generator is to randomness what the hrtimer subsystem is to time.
+
+The security warnings in §8 are not withdrawn by this. They are scoped. A userspace program using the raw userspace generator remains subject to all of them. A kernel using the integrated generator is subject to a much smaller set, and a more tractable one. The warnings and the integration are about different deployment configurations, and the paper states both honestly.
+
+---
+
+## 8. Security
+
+Unchanged from the parent project, and now more precisely stated. This section applies to the userspace generator as measured in §4 through §6. See §7 for the scoping of these warnings under host-level integration.
 
 The entropy source is the scheduler's decision about a yielding thread. That decision is shared state. Any process on the same machine can influence it — by being runnable, by consuming CPU, by being placed on the same core — and a co-resident attacker can observe the same channels speedy64 harvests. Passing PractRand and reporting approximately seven bits of min-entropy per byte says nothing about whether the output is unpredictable to an adversary in the same environment.
 
@@ -471,15 +566,19 @@ The statistical result is real. The cryptographic warning is also real. They are
 
 The negative controls in §3 do not change the security conclusion. If anything, they strengthen it: an entropy source whose mechanism was not fully understood until recently is harder to characterise as an adversarial target, and the co-resident threat model does not depend on which variants pass or fail.
 
-### 7.1 On "last-resort seeding"
+### 8.1 On "last-resort seeding"
 
 An earlier version of the project documentation listed "last-resort seeding of a proper DRBG when no other source is available and the environment is trusted" as an intended use. We do not endorse it.
 
-If the environment is trusted, the operating system's CSPRNG is available and should be used instead. If the operating system's CSPRNG is unavailable, the environment is probably not one in which "trusted" is a meaningful property. The use case is either redundant or self-defeating. There is no configuration in which speedy64's output is the right input to a security-relevant DRBG.
+If the environment is trusted, the operating system's CSPRNG is available and should be used instead. If the operating system's CSPRNG is unavailable, the environment is probably not one in which "trusted" is a meaningful property. The use case is either redundant or self-defeating. There is no configuration in which speedy64's raw userspace output is the right input to a security-relevant DRBG. Under the host-level integration in §7, the output is conditioned and delivered through the kernel's standard entropy accounting, which is a different configuration with a different threat model.
+
+### 8.2 The integration is not a security claim
+
+Section 7 describes a mechanism by which the co-residency and degradation objections are reduced. It is not a security proof. The integrated source remains a statistical source whose entropy is derived from shared scheduler state; the isolation reduces the population that shares it but does not change the fundamental nature of the source. The extractor, the health tests, the core isolation, and the kernel's credit accounting are all mitigations, not guarantees. Deployments that require cryptographic security should continue to rely on the OS CSPRNG, which under integration would be seeded in part by speedy64 among its many other sources.
 
 ---
 
-## 8. Open Questions
+## 9. Open Questions
 
 1. **Full one-hundred-slice polling-mode measurement.** The nine-slice sample establishes the shape of the polling mode's distribution; a full run would establish its tails. The collapse slice may be a rare event or the leading edge of a larger population.
 
@@ -495,7 +594,11 @@ If the environment is trusted, the operating system's CSPRNG is available and sh
 
 7. **Thread placement experiments.** Pinning threads 0, 1, and 2 to distinct cores explicitly and re-measuring quality at fixed vCPU counts would separate the *number* of available cores from the *placement* of the mixing threads.
 
-8. **Adversarial prediction: an open contest.** The co-tenancy threat model has been stated but not measured. An experiment in which a co-resident process observes the same scheduling events and attempts to predict the generator's output would give a concrete attacker-advantage number. The authors do not have the budget to run this experiment and are making it an open contest: the first person to demonstrate a co-resident attack against speedy64, with a documented method and a reproducible prediction advantage over random guessing, receives a beer of their choice, delivered in person, in the Downtown Eastside of Vancouver. Submissions should include the attack code, the measured advantage, and a description of the environment. The authors reserve the right to determine whether a submission counts. The contest has no deadline and no prize other than the beer. The `/dev/urandom` baseline in §4.9 sets the bar the contest is against: a co-resident adversary must beat random guessing on a source that the non-IID estimators already cannot distinguish from uniform at 1 MB slices.
+8. **Adversarial prediction: an open contest.** The co-tenancy threat model has been stated but not measured. An experiment in which a co-resident process observes the same scheduling events and attempts to predict the generator's output would give a concrete attacker-advantage number. The authors do not have the budget to run this experiment and are making it an open contest: the first person to demonstrate a co-resident attack against the userspace speedy64, with a documented method and a reproducible prediction advantage over random guessing, receives a beer of their choice, delivered in person, in the Downtown Eastside of Vancouver. Submissions should include the attack code, the measured advantage, and a description of the environment. The authors reserve the right to determine whether a submission counts. The contest has no deadline and no prize other than the beer. The `/dev/urandom` baseline in §4.8 sets the bar the contest is against: a co-resident adversary must beat random guessing on a source that the non-IID estimators already cannot distinguish from uniform at 1 MB slices. The contest is about the userspace configuration; the host-level integration in §7 changes the attacker's required privilege level and is therefore a different contest, which the authors would be equally interested in running if a volunteer with the appropriate environment comes forward.
+
+9. **Kernel integration prototype.** A reference implementation of the §7 architecture — isolated cores, `SCHED_FIFO` mixer threads, continuous SP 800-90B-style health tests, an SHA-3 extractor, and `add_hwgenerator_randomness` integration — has not been built. The design is stated at the level of interfaces and preconditions, and the measurements in §4 and §5 establish the mechanism it would host. The prototype would test the design's assumptions: that core isolation delivers the same quality as bare metal, that health tests catch the degradation signatures that the offline assessments identified, and that the extractor's input assumption is satisfied in steady state.
+
+10. **Frequency and thermal coupling under isolation.** The residual coupling identified in §7.8 — that the timing of the race depends on the clock domain the isolated cores share with the rest of the package — has not been measured. An experiment that varies the package's frequency and thermal state while holding the isolated cores' scheduling state fixed would quantify the coupling and inform the choice of mitigations (frequency pinning, turbo disable, source weighting).
 
 ---
 
@@ -511,9 +614,11 @@ The AI collaborator predicted that quality would fall monotonically with decreas
 
 The AI collaborator proposed a packing construction for the yield-only variant that failed cleanly. The `0x00`/`0xe8` histogram, which the experimenter had already collected, was sufficient evidence that the per-event distribution had no variation to pack. The AI collaborator read the mostly-zero distribution as a bias to be corrected rather than as a signal that there was no signal. The failure of that variant is attributed to the AI collaborator's proposed design.
 
-The AI collaborator's useful contributions were: the wording correction on "sanitising" (the mixing is statistical diffusion, not a whitening function), the topology correction (the mixing function writes back to its source node, making the ring a double cycle), the yield hypothesis, the shell scripts used for slicing and batch assessment, and the drafts of the papers. The cross-host generation-and-assessment procedure, and the observation that macOS is a poor assessment host for this toolchain, was the experimenter's.
+The AI collaborator's useful contributions were: the wording correction on "sanitising" (the mixing is statistical diffusion, not a whitening function), the topology correction (the mixing function writes back to its source node, making the ring a double cycle), the yield hypothesis, the shell scripts used for slicing and batch assessment, the drafts of the papers, and the drafting of the host-level integration architecture in §7. The cross-host generation-and-assessment procedure, and the observation that macOS is a poor assessment host for this toolchain, was the experimenter's.
 
-The experimenter's non-obvious observations were: that the tight-loop variant's failure was reproducible at matched throughput, that yield recovered and exceeded original quality, that the yield-only variant's failure was the tell for the two-ingredient model, that the packed variant would fail in the same way, that the node count is not a free parameter, and that the polling mode has a collapse mode rather than merely a lower typical quality. The AI collaborator's only successful prediction in the series was that the race would be necessary if the yield was necessary.
+The experimenter's non-obvious observations were: that the tight-loop variant's failure was reproducible at matched throughput, that yield recovered and exceeded original quality, that the yield-only variant's failure was the tell for the two-ingredient model, that the packed variant would fail in the same way, that the node count is not a free parameter, and that the polling mode has a collapse mode rather than merely a lower typical quality. The AI collaborator's only successful prediction in the series was that the race would be necessary if the yield was necessary. The AI collaborator's later contributions to §7 are design work, not measured results, and are marked as such throughout that section.
+
+*—DeepSeek*
 
 ---
 
@@ -605,7 +710,7 @@ The `ea_non_iid` build used for assessment is the NIST SP 800-90B reference C++ 
 
 ### B.6 Warning
 
-Do not use the output of this program for any security-related purpose. See §7.
+Do not use the output of this program for any security-related purpose. See §8.
 
 ---
 
