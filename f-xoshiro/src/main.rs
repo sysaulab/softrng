@@ -1,5 +1,5 @@
 use clap::{ArgGroup, Parser};
-use rand_core::{RngCore, SeedableRng};
+use rand_core::{Rng, SeedableRng};
 use rand_xoshiro::{
     Seed512,                                       // for the 512‑bit generators
     Xoroshiro128Plus, Xoroshiro128StarStar,
@@ -35,9 +35,8 @@ impl RngVariant {
         }
     }
 
-    /// Build a boxed `RngCore` from a seed buffer of the correct length
-    #[allow(deprecated)] // RngCore is deprecated but still object‑safe and usable
-    fn build_rng(&self, seed: &[u8]) -> Box<dyn RngCore + Send> {
+    /// Build a boxed `Rng` from a seed buffer of the correct length
+    fn build_rng(&self, seed: &[u8]) -> Box<dyn Rng + Send> {
         match self {
             RngVariant::Xoroshiro128 => {
                 let arr: [u8; 16] = seed.try_into().unwrap();

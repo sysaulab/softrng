@@ -208,7 +208,6 @@ impl Generator {
 
         let mut counter: u64 = 0;
         let mut written: u64 = 0;
-        let mut buf = [0u8; 8];
 
         loop {
             mix(&self.nodes[0], &self.nodes[1]);
@@ -227,7 +226,7 @@ impl Generator {
                 ^ self.nodes[1].load(Ordering::Relaxed)
                 ^ self.nodes[2].load(Ordering::Relaxed);
 
-            buf = if self.config.big_endian {
+            let buf = if self.config.big_endian {
                 state.to_be_bytes()
             } else {
                 state.to_ne_bytes()
